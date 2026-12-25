@@ -1,0 +1,227 @@
+{
+  "name": "Invoice reminder (Gmail + Notion)",
+  "nodes": [
+    {
+      "id": "free-note",
+      "name": "Read me first",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -340
+      ],
+      "parameters": {
+        "width": 520,
+        "height": 280,
+        "content": "## Invoice reminder\nEmails your client 1, 7 and 14 days after an invoice is due. Stops when you set the invoice to **Paid** or **Paused**.\n\n1. Select your Notion and Gmail credentials.\n2. **Get records**: pick your Invoices table.\n3. **Your settings**: replace YOUR NAME.\n4. Test with your own email address first: a manual run sends real emails."
+      }
+    },
+    {
+      "id": "fu06-00",
+      "position": [
+        0,
+        0
+      ],
+      "name": "Every morning at 9",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fu06-01",
+      "position": [
+        240,
+        0
+      ],
+      "name": "Your settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "yourName",
+              "name": "yourName",
+              "type": "string",
+              "value": "YOUR NAME"
+            },
+            {
+              "id": "overdueDays",
+              "name": "overdueDays",
+              "type": "string",
+              "value": "1,7,14"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fu06-02",
+      "position": [
+        480,
+        0
+      ],
+      "name": "Get records",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "returnAll": true,
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Status|select",
+              "condition": "equals",
+              "selectValue": "Unpaid"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fu06-03",
+      "position": [
+        720,
+        0
+      ],
+      "name": "Pick who needs an email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const NL = String.fromCharCode(10);\nconst s = $('Your settings').first().json;\nconst today = $now.toISODate();\nconst dateOf = (p) => String((p && typeof p === 'object' ? p.start : p) || '').slice(0, 10);\nconst age = (p) => (dateOf(p) ? Math.round((Date.parse(today) - Date.parse(dateOf(p))) / 86400000) : null);\nconst out = [];\nfor (const [i, { json: q }] of $input.all().entries()) {\n  const email = String(q.property_client_email || '').trim();\n  if (!email.includes('@')) continue;\n  const name = q.property_client_name || '';\n  const hi = name ? 'Hi ' + name + ',' : 'Hi,';\n  const title = q.name || 'your project';\n  const add = (data) => out.push({ json: { pageId: q.id, to: email, today, ...data }, pairedItem: { item: i } });\n  const write = (subject, lines, extra) => add({ subject, message: [hi, ...lines, s.yourName].join(NL + NL), ...extra });\n  const schedule = String(s.overdueDays).split(',').map(Number);\n  const done = Number(q.property_reminders_sent || 0);\n  const late = age(q.property_due_date);\n  if (late === null || done >= schedule.length || late < schedule[done]) continue;\n  const gap = done ? schedule[done] - schedule[done - 1] : 0;\n  if (done && age(q.property_last_reminder) !== null && age(q.property_last_reminder) < gap) continue;\n  const amount = q.property_amount ? ' (' + q.property_amount + ')' : '';\n  const lines = [\n    'A quick reminder that invoice ' + title + amount + ' was due on ' + dateOf(q.property_due_date) + '. If you have already paid it, thank you and please ignore this message.',\n    'Invoice ' + title + amount + ' is still open. Could you tell me when I can expect the payment?',\n    'Invoice ' + title + amount + ' is now well past its due date. Please arrange the payment this week, or reply if there is a problem with it.',\n  ];\n  write('Invoice ' + title + ': payment reminder', [lines[Math.min(done, 2)]], { step: done + 1 });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "fu06-04",
+      "position": [
+        960,
+        0
+      ],
+      "name": "Log it in Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.pageId }}"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Reminders sent|number",
+              "numberValue": "={{ $json.step }}"
+            },
+            {
+              "key": "Last reminder|date",
+              "includeTime": false,
+              "date": "={{ $json.today }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fu06-05",
+      "position": [
+        1200,
+        0
+      ],
+      "name": "Send the email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Pick who needs an email').item.json.to }}",
+        "subject": "={{ $('Pick who needs an email').item.json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Pick who needs an email').item.json.message }}",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every morning at 9": {
+      "main": [
+        [
+          {
+            "node": "Your settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your settings": {
+      "main": [
+        [
+          {
+            "node": "Get records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get records": {
+      "main": [
+        [
+          {
+            "node": "Pick who needs an email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick who needs an email": {
+      "main": [
+        [
+          {
+            "node": "Log it in Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log it in Notion": {
+      "main": [
+        [
+          {
+            "node": "Send the email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
