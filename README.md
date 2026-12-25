@@ -32,7 +32,7 @@ Names and select options must match exactly.
 ## 2. Set up the workflow
 
 1. In n8n, create a workflow, open the menu, choose **Import from file** and pick `workflow.json`.
-2. Create a Notion credential and select it in **both** Notion nodes. The nodes expect an internal integration token; for OAuth2, change **Authentication** in both.
+2. Create a Notion credential and select it in **all three** Notion nodes. The nodes expect an internal integration token; for OAuth2, change **Authentication** in each.
 3. In Notion, open the page that holds your table, then **... > Connections**, and add your n8n connection.
 4. Select your Gmail credential in **Send the email**.
 5. In **Get records**, pick your table.
@@ -50,7 +50,8 @@ When it works, **publish** the workflow (**Activate** in older versions). Before
 ## Good to know
 
 - Change the wording in **Pick who needs an email**: edit the sentences, keep the code around them.
-- The Notion row is updated before the email is sent, to avoid sending twice. If sending fails, undo the change in Notion to try again.
+- The Notion row is updated before the email is sent, to avoid sending twice.
+- If Gmail fails, the workflow tries three times, then puts the row back and marks the run as failed in **Executions**. It is tried again on the next run. n8n does not email you about failed runs by default.
 - You are responsible for what you send and for following the email and privacy rules that apply to you.
 
 ## Use

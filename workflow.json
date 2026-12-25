@@ -105,7 +105,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const NL = String.fromCharCode(10);\nconst s = $('Your settings').first().json;\nconst today = $now.toISODate();\nconst dateOf = (p) => String((p && typeof p === 'object' ? p.start : p) || '').slice(0, 10);\nconst age = (p) => (dateOf(p) ? Math.round((Date.parse(today) - Date.parse(dateOf(p))) / 86400000) : null);\nconst out = [];\nfor (const [i, { json: q }] of $input.all().entries()) {\n  const email = String(q.property_client_email || '').trim();\n  if (!email.includes('@')) continue;\n  const name = q.property_client_name || '';\n  const hi = name ? 'Hi ' + name + ',' : 'Hi,';\n  const title = q.name || 'your project';\n  const add = (data) => out.push({ json: { pageId: q.id, to: email, today, ...data }, pairedItem: { item: i } });\n  const write = (subject, lines, extra) => add({ subject, message: [hi, ...lines, s.yourName].join(NL + NL), ...extra });\n  const schedule = String(s.overdueDays).split(',').map(Number);\n  const done = Number(q.property_reminders_sent || 0);\n  const late = age(q.property_due_date);\n  if (late === null || done >= schedule.length || late < schedule[done]) continue;\n  const gap = done ? schedule[done] - schedule[done - 1] : 0;\n  if (done && age(q.property_last_reminder) !== null && age(q.property_last_reminder) < gap) continue;\n  const amount = q.property_amount ? ' (' + q.property_amount + ')' : '';\n  const lines = [\n    'A quick reminder that invoice ' + title + amount + ' was due on ' + dateOf(q.property_due_date) + '. If you have already paid it, thank you and please ignore this message.',\n    'Invoice ' + title + amount + ' is still open. Could you tell me when I can expect the payment?',\n    'Invoice ' + title + amount + ' is now well past its due date. Please arrange the payment this week, or reply if there is a problem with it.',\n  ];\n  write('Invoice ' + title + ': payment reminder', [lines[Math.min(done, 2)]], { step: done + 1 });\n}\nreturn out;"
+        "jsCode": "const NL = String.fromCharCode(10);\nconst s = $('Your settings').first().json;\nconst today = $now.toISODate();\nconst dateOf = (p) => String((p && typeof p === 'object' ? p.start : p) || '').slice(0, 10);\nconst age = (p) => (dateOf(p) ? Math.round((Date.parse(today) - Date.parse(dateOf(p))) / 86400000) : null);\nconst out = [];\nfor (const [i, { json: q }] of $input.all().entries()) {\n  const email = String(q.property_client_email || '').trim();\n  if (!email.includes('@')) continue;\n  const name = q.property_client_name || '';\n  const hi = name ? 'Hi ' + name + ',' : 'Hi,';\n  const title = q.name || 'your project';\n  const add = (data) => out.push({ json: { pageId: q.id, to: email, today, row: q, ...data }, pairedItem: { item: i } });\n  const write = (subject, lines, extra) => add({ subject, message: [hi, ...lines, s.yourName].join(NL + NL), ...extra });\n  const schedule = String(s.overdueDays).split(',').map(Number);\n  const done = Number(q.property_reminders_sent || 0);\n  const late = age(q.property_due_date);\n  if (late === null || done >= schedule.length || late < schedule[done]) continue;\n  const gap = done ? schedule[done] - schedule[done - 1] : 0;\n  if (done && age(q.property_last_reminder) !== null && age(q.property_last_reminder) < gap) continue;\n  const amount = q.property_amount ? ' (' + q.property_amount + ')' : '';\n  const lines = [\n    'A quick reminder that invoice ' + title + amount + ' was due on ' + dateOf(q.property_due_date) + '. If you have already paid it, thank you and please ignore this message.',\n    'Invoice ' + title + amount + ' is still open. Could you tell me when I can expect the payment?',\n    'Invoice ' + title + amount + ' is now well past its due date. Please arrange the payment this week, or reply if there is a problem with it.',\n  ];\n  write('Invoice ' + title + ': payment reminder', [lines[Math.min(done, 2)]], { step: done + 1 });\n}\nreturn out;"
       }
     },
     {
@@ -160,6 +160,56 @@
         "options": {
           "appendAttribution": false
         }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "fu06-06",
+      "position": [
+        1440,
+        0
+      ],
+      "name": "Undo in Notion",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Pick who needs an email').item.json.pageId }}"
+        },
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Reminders sent|number",
+              "numberValue": "={{ $('Pick who needs an email').item.json.row.property_reminders_sent || 0 }}"
+            },
+            {
+              "key": "Last reminder|date",
+              "includeTime": false,
+              "date": "={{ $('Pick who needs an email').item.json.row.property_last_reminder?.start || '' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fu06-07",
+      "position": [
+        1680,
+        0
+      ],
+      "name": "Report failed emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "if ($('Undo in Notion').isExecuted) throw new Error('At least one email was not sent. Its Notion row was put back, so it is tried again on the next run. Open the Send node to see why it failed.');\nreturn [];"
       }
     }
   ],
@@ -213,6 +263,29 @@
         [
           {
             "node": "Send the email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send the email": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Undo in Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Undo in Notion": {
+      "main": [
+        [
+          {
+            "node": "Report failed emails",
             "type": "main",
             "index": 0
           }
